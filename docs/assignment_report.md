@@ -69,6 +69,9 @@ All 6 anonymized test cases in `tests/sample_tickets.json` were executed against
 
 **Result:** `6 passed, 0 failed out of 6 total.`
 
+### n8n Executions & Canvas Screenshot
+![n8n Workflow Executions](./screenshots/n8n_executions.png)
+
 ---
 
 ## 6. How to Reproduce
