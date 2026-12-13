@@ -1,0 +1,254 @@
+{
+  "name": "Support Ticket Routing (Ollama + Deterministic Rules)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "support-ticket",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        300
+      ],
+      "webhookId": "support-ticket-routing-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst body = (raw && typeof raw.body === 'object' && raw.body !== null) ? raw.body : raw;\n\nconst ticketId = (typeof body.ticket_id === 'string' && body.ticket_id.trim()) ? body.ticket_id.trim() : `TKT-${Date.now()}`;\nconst requesterName = (typeof body.requester_name === 'string' && body.requester_name.trim()) ? body.requester_name.trim() : 'Anonymous';\nconst requesterRole = (typeof body.requester_role === 'string' && body.requester_role.trim()) ? body.requester_role.trim() : 'student';\nconst channel = (typeof body.channel === 'string' && body.channel.trim()) ? body.channel.trim() : 'webhook';\nconst subject = (typeof body.subject === 'string') ? body.subject.trim() : '';\nconst message = (typeof body.message === 'string') ? body.message.trim() : '';\n\nconst malformedInput = !subject || !message || message.length < 5;\n\nconst systemPrompt = [\n  'You are an educational and administrative support ticket triage assistant.',\n  'Analyze the support ticket and respond ONLY with a valid JSON object matching this exact schema:',\n  '{',\n  '  \"category\": \"it_support | academic_admin | hostel_facilities | fees_finance | harassment_safety | account_security | other\",',\n  '  \"priority\": \"low | medium | high | critical\",',\n  '  \"confidence\": 0.0,',\n  '  \"summary\": \"1-2 sentence concise summary\",',\n  '  \"suggested_reply\": \"helpful polite auto-reply for standard non-sensitive tickets\",',\n  '  \"sensitive\": false,',\n  '  \"requests_human\": false',\n  '}',\n  'Rules:',\n  '- confidence must be a number between 0.0 and 1.0 reflecting how certain you are.',\n  '- Set sensitive=true for harassment, safety threats, medical emergencies, legal/disciplinary issues, fraud, or security breaches.',\n  '- Set requests_human=true if the sender asks to speak with a human, counselor, advisor, or supervisor.',\n  '- If the ticket is vague, ambiguous, or lacks details, set confidence below 0.65.'\n].join('\\n');\n\nconst userPrompt = `Ticket ID: ${ticketId}\\nRole: ${requesterRole}\\nSubject: ${subject || '(missing)'}\\nMessage: ${message || '(missing)'}`;\n\nreturn [{\n  json: {\n    ticket_id: ticketId,\n    requester_name: requesterName,\n    requester_role: requesterRole,\n    channel,\n    subject,\n    message,\n    malformed_input: malformedInput,\n    ollama_payload: {\n      model: 'llama3.2:3b',\n      stream: false,\n      format: 'json',\n      options: {\n        temperature: 0.1\n      },\n      messages: [\n        { role: 'system', content: systemPrompt },\n        { role: 'user', content: userPrompt }\n      ]\n    }\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Validate Input & Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollama_payload) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Call Local Ollama",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const ticket = $('Validate Input & Build Prompt').first().json;\nconst ollamaResp = $input.first().json;\n\nconst VALID_CATEGORIES = new Set([\n  'it_support',\n  'academic_admin',\n  'hostel_facilities',\n  'fees_finance',\n  'harassment_safety',\n  'account_security',\n  'other'\n]);\n\nconst VALID_PRIORITIES = new Set(['low', 'medium', 'high', 'critical']);\n\nconst TEAM_MAP = {\n  it_support: 'IT Helpdesk',\n  academic_admin: 'Academic Administration',\n  hostel_facilities: 'Hostel & Facilities',\n  fees_finance: 'Finance & Accounts',\n  harassment_safety: 'Student Welfare & Safety',\n  account_security: 'InfoSec & Identity Team',\n  other: 'General Triage Queue'\n};\n\nconst escalationReasons = [];\n\nif (ticket.malformed_input) {\n  escalationReasons.push('malformed_input');\n}\n\nlet parsed = null;\nlet invalidModelOutput = false;\n\nif (ollamaResp && ollamaResp.error) {\n  invalidModelOutput = true;\n} else {\n  try {\n    const rawContent = ollamaResp?.message?.content ?? ollamaResp?.response ?? '';\n    const cleaned = String(rawContent)\n      .replace(/^```json\\s*/i, '')\n      .replace(/^```\\s*/i, '')\n      .replace(/```$/i, '')\n      .trim();\n    parsed = JSON.parse(cleaned);\n  } catch (err) {\n    invalidModelOutput = true;\n  }\n}\n\nlet category = 'other';\nlet priority = 'medium';\nlet confidence = 0.0;\nlet summary = 'Unable to summarize ticket automatically.';\nlet suggestedReply = '';\nlet sensitive = false;\nlet requestsHuman = false;\n\nif (!parsed || typeof parsed !== 'object') {\n  invalidModelOutput = true;\n} else {\n  if (typeof parsed.category === 'string' && VALID_CATEGORIES.has(parsed.category)) {\n    category = parsed.category;\n  } else {\n    invalidModelOutput = true;\n  }\n\n  if (typeof parsed.priority === 'string' && VALID_PRIORITIES.has(parsed.priority)) {\n    priority = parsed.priority;\n  } else {\n    invalidModelOutput = true;\n  }\n\n  if (typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence) && parsed.confidence >= 0 && parsed.confidence <= 1) {\n    confidence = Number(parsed.confidence.toFixed(2));\n  } else {\n    invalidModelOutput = true;\n  }\n\n  if (typeof parsed.summary === 'string' && parsed.summary.trim()) {\n    summary = parsed.summary.trim();\n  } else {\n    invalidModelOutput = true;\n  }\n\n  suggestedReply = (typeof parsed.suggested_reply === 'string') ? parsed.suggested_reply.trim() : '';\n  sensitive = Boolean(parsed.sensitive);\n  requestsHuman = Boolean(parsed.requests_human);\n}\n\nif (invalidModelOutput) {\n  escalationReasons.push('invalid_model_output');\n}\n\nif (confidence < 0.75) {\n  escalationReasons.push('low_confidence');\n}\n\nconst combinedText = `${ticket.subject} ${ticket.message}`.toLowerCase();\nconst sensitivePattern = /\\b(harass|bully|threat|self[- ]?harm|suicide|assault|fraud|unauthorized|breach|hacked|legal|discrimination)\\b/i;\nconst humanPattern = /\\b(human|real person|speak to (a |an )?(agent|counselor|advisor|supervisor)|escalate|manager)\\b/i;\n\nif (sensitive || category === 'harassment_safety' || category === 'account_security' || sensitivePattern.test(combinedText)) {\n  sensitive = true;\n  escalationReasons.push('sensitive_topic');\n}\n\nif (requestsHuman || humanPattern.test(combinedText)) {\n  requestsHuman = true;\n  escalationReasons.push('human_requested');\n}\n\nif (priority === 'critical') {\n  escalationReasons.push('critical_priority');\n}\n\nconst uniqueReasons = [...new Set(escalationReasons)];\nconst shouldEscalate = uniqueReasons.length > 0;\nconst assignedTeam = TEAM_MAP[category] || 'General Triage Queue';\n\nreturn [{\n  json: {\n    ticket_id: ticket.ticket_id,\n    requester_name: ticket.requester_name,\n    requester_role: ticket.requester_role,\n    channel: ticket.channel,\n    category,\n    priority,\n    confidence,\n    summary,\n    suggested_reply: suggestedReply,\n    sensitive,\n    requests_human: requestsHuman,\n    assigned_team: assignedTeam,\n    escalation_reasons: uniqueReasons,\n    should_escalate: shouldEscalate,\n    route: shouldEscalate ? 'escalate_human' : 'auto_respond',\n    processed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Parse, Validate & Apply Rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-escalate-true",
+              "leftValue": "={{ $json.should_escalate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0005-4000-8000-000000000005",
+      "name": "IF Escalate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nreturn [{\n  json: {\n    status: 'escalated',\n    action: 'human_review_required',\n    ticket_id: d.ticket_id,\n    assigned_team: d.assigned_team,\n    category: d.category,\n    priority: d.priority,\n    confidence: d.confidence,\n    summary: d.summary,\n    escalation_reasons: d.escalation_reasons,\n    message: `Ticket ${d.ticket_id} has been escalated to ${d.assigned_team} for human review.`,\n    processed_at: d.processed_at\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0006-4000-8000-000000000006",
+      "name": "Build Escalation Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nreturn [{\n  json: {\n    status: 'auto_resolved',\n    action: 'automatic_response_sent',\n    ticket_id: d.ticket_id,\n    assigned_team: d.assigned_team,\n    category: d.category,\n    priority: d.priority,\n    confidence: d.confidence,\n    summary: d.summary,\n    escalation_reasons: [],\n    response: d.suggested_reply || `Your request (${d.ticket_id}) has been logged with ${d.assigned_team}.`,\n    processed_at: d.processed_at\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0007-4000-8000-000000000007",
+      "name": "Build Auto Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a1b2c3d4-0008-4000-8000-000000000008",
+      "name": "Respond Escalation",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1660,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a1b2c3d4-0009-4000-8000-000000000009",
+      "name": "Respond Auto",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1660,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Input & Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input & Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "Call Local Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Local Ollama": {
+      "main": [
+        [
+          {
+            "node": "Parse, Validate & Apply Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse, Validate & Apply Rules": {
+      "main": [
+        [
+          {
+            "node": "IF Escalate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Escalate?": {
+      "main": [
+        [
+          {
+            "node": "Build Escalation Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Auto Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Escalation Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Escalation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Auto Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Auto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

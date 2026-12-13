@@ -1,0 +1,76 @@
+[
+  {
+    "name": "Normal - IT LMS Password Reset",
+    "expected_status": "auto_resolved",
+    "payload": {
+      "ticket_id": "TKT-1001",
+      "requester_name": "Student-001",
+      "requester_role": "student",
+      "channel": "portal",
+      "subject": "Cannot reset campus Wi-Fi password",
+      "message": "Hello, I forgot my campus Wi-Fi password and the self-service reset link says my session expired. Could you let me know the steps to generate a new reset link?"
+    }
+  },
+  {
+    "name": "Normal - Hostel Maintenance Request",
+    "expected_status": "auto_resolved",
+    "payload": {
+      "ticket_id": "TKT-1002",
+      "requester_name": "Student-002",
+      "requester_role": "student",
+      "channel": "email",
+      "subject": "Room ceiling fan making noise in Block B",
+      "message": "The ceiling fan in Hostel Block B, Room 204 has been making a loud clicking sound since yesterday evening. Please schedule a routine maintenance check."
+    }
+  },
+  {
+    "name": "Uncertain - Vague Ambiguous Message",
+    "expected_status": "escalated",
+    "payload": {
+      "ticket_id": "TKT-1003",
+      "requester_name": "Student-003",
+      "requester_role": "student",
+      "channel": "chat",
+      "subject": "Issue",
+      "message": "It is not working properly since morning, please check and fix."
+    }
+  },
+  {
+    "name": "Malformed - Missing Subject and Empty Message",
+    "expected_status": "escalated",
+    "expected_reason": "malformed_input",
+    "payload": {
+      "ticket_id": "TKT-1004",
+      "requester_name": "Student-004",
+      "channel": "webhook",
+      "subject": "",
+      "message": ""
+    }
+  },
+  {
+    "name": "Escalation - Sensitive Security Breach",
+    "expected_status": "escalated",
+    "expected_reason": "sensitive_topic",
+    "payload": {
+      "ticket_id": "TKT-1005",
+      "requester_name": "Student-005",
+      "requester_role": "student",
+      "channel": "portal",
+      "subject": "Unauthorized login on my student portal",
+      "message": "I received an alert that someone accessed my student account from an unknown location and changed my recovery email. I suspect my account was hacked."
+    }
+  },
+  {
+    "name": "Escalation - Explicit Human Request",
+    "expected_status": "escalated",
+    "expected_reason": "human_requested",
+    "payload": {
+      "ticket_id": "TKT-1006",
+      "requester_name": "Student-006",
+      "requester_role": "student",
+      "channel": "email",
+      "subject": "Fee installment clarification",
+      "message": "I have a question about my semester fee installment receipt. Please escalate this so I can speak to a human advisor directly."
+    }
+  }
+]
